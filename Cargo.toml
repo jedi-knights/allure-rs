@@ -1,0 +1,28 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/allure-core",
+    "crates/allure-generator",
+    "crates/allure-server",
+    "crates/allure-cli",
+    "plugins/allure-plugin-api",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/jedi-knights/allure-rs"
+
+[workspace.dependencies]
+allure-core = { path = "crates/allure-core" }
+allure-generator = { path = "crates/allure-generator" }
+allure-server = { path = "crates/allure-server" }
+allure-plugin-api = { path = "plugins/allure-plugin-api" }
+
+axum = "0.6"
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+tower-http = { version = "0.4", features = ["fs"] }

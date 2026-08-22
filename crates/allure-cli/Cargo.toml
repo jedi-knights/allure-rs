@@ -1,0 +1,17 @@
+[package]
+name = "allure-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "allure-rs"
+path = "src/main.rs"
+
+[dependencies]
+allure-core = { workspace = true }
+allure-generator = { workspace = true }
+allure-server = { workspace = true }
+clap = { workspace = true }
+tokio = { workspace = true }

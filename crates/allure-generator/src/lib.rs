@@ -18,7 +18,10 @@ pub fn generate_report<P: AsRef<Path>>(
 
     // Generate HTML report (placeholder)
     fs::create_dir_all(&output_dir)?;
-    fs::write(output_dir.as_ref().join("index.html"), "<html><body>Report</body></html>")?;
+    fs::write(
+        output_dir.as_ref().join("index.html"),
+        "<html><body>Report</body></html>",
+    )?;
 
     Ok(())
 }
