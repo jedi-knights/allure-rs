@@ -1,0 +1,10 @@
+[package]
+name = "allure-generator"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+allure-core = { workspace = true }
+serde_json = { workspace = true }

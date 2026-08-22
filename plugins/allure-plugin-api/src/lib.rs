@@ -6,7 +6,9 @@ pub struct ExamplePlugin;
 impl Plugin for ExamplePlugin {
     fn process(&self, results: &mut Vec<TestResult>) {
         for result in results {
-            result.labels.insert("processed_by".to_string(), "ExamplePlugin".to_string());
+            result
+                .labels
+                .insert("processed_by".to_string(), "ExamplePlugin".to_string());
         }
     }
 }
