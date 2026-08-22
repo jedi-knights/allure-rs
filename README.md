@@ -127,7 +127,6 @@ cargo build
 ## 📅 Maintainers
 
 * [Omar Crosby](https://github.com/ocrosby) — creator & maintainer
-* [Ademola Adelekan](https://github.com/demola09) - maintainer
 
 ---
 
