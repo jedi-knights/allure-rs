@@ -50,7 +50,7 @@ jobs:
             target/test-json/results.jsonl allure-results/
 
       - name: Set up JRE (required by Allure CLI)
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -66,9 +66,9 @@ jobs:
         run: allure generate allure-results --clean -o allure-report
 
       - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: allure-report
 
       - name: Deploy to Pages
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
