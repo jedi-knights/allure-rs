@@ -1,5 +1,4 @@
-// plugins/allure-plugin-api/src/lib.rs
-use allure_core::{Plugin, TestResult};
+use allure_core::{Label, Plugin, TestResult};
 
 pub struct ExamplePlugin;
 
@@ -8,7 +7,7 @@ impl Plugin for ExamplePlugin {
         for result in results {
             result
                 .labels
-                .insert("processed_by".to_string(), "ExamplePlugin".to_string());
+                .push(Label::new("processed_by", "ExamplePlugin"));
         }
     }
 }
@@ -16,17 +15,21 @@ impl Plugin for ExamplePlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
 
     fn empty_result(name: &str) -> TestResult {
         TestResult {
             uuid: format!("uuid-{name}"),
             name: name.to_string(),
+            full_name: name.to_string(),
             status: "passed".to_string(),
+            stage: "finished".to_string(),
+            start: 0,
+            stop: 0,
+            labels: vec![],
             steps: vec![],
             attachments: vec![],
-            labels: HashMap::new(),
-            parameters: HashMap::new(),
+            parameters: vec![],
+            status_details: None,
         }
     }
 
@@ -35,10 +38,7 @@ mod tests {
         let mut results = vec![empty_result("a"), empty_result("b")];
         ExamplePlugin.process(&mut results);
         for r in &results {
-            assert_eq!(
-                r.labels.get("processed_by"),
-                Some(&"ExamplePlugin".to_string()),
-            );
+            assert_eq!(r.label("processed_by"), Some("ExamplePlugin"));
         }
     }
 }
