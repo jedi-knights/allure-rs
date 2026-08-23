@@ -536,11 +536,15 @@ struct TestCaseDetail<'a> {
     #[serde(rename = "retriesStatusChange")]
     retries_status_change: bool,
     #[serde(rename = "beforeStages")]
-    before_stages: Vec<()>,
+    before_stages: Vec<TestStage>,
+    #[serde(rename = "testStage", skip_serializing_if = "Option::is_none")]
+    test_stage: Option<TestStage>,
     #[serde(rename = "afterStages")]
-    after_stages: Vec<()>,
+    after_stages: Vec<TestStage>,
     labels: &'a Vec<allure_core::Label>,
     parameters: &'a Vec<allure_core::Parameter>,
+    #[serde(rename = "parameterValues")]
+    parameter_values: Vec<String>,
     links: Vec<()>,
     hidden: bool,
     retry: bool,
@@ -555,11 +559,20 @@ struct TestCaseDetail<'a> {
 #[derive(Serialize)]
 struct TestCaseExtra {
     severity: String,
-    categories: Vec<()>,
-    tags: Vec<()>,
+    categories: Vec<String>,
+    tags: Vec<String>,
 }
 
 fn test_case_detail<'a>(r: &'a TestResult, case_uid: &str) -> TestCaseDetail<'a> {
+    let severity = r.label("severity").unwrap_or("normal").to_string();
+    let tags: Vec<String> = r
+        .labels
+        .iter()
+        .filter(|l| l.name == "tag")
+        .map(|l| l.value.clone())
+        .collect();
+    let parameter_values: Vec<String> = r.parameters.iter().map(|p| p.value.clone()).collect();
+
     TestCaseDetail {
         uid: case_uid.to_string(),
         name: &r.name,
@@ -573,20 +586,123 @@ fn test_case_detail<'a>(r: &'a TestResult, case_uid: &str) -> TestCaseDetail<'a>
         retries_count: 0,
         retries_status_change: false,
         before_stages: Vec::new(),
+        test_stage: Some(build_test_stage(r)),
         after_stages: Vec::new(),
         labels: &r.labels,
         parameters: &r.parameters,
+        parameter_values,
         links: Vec::new(),
         hidden: false,
         retry: false,
         extra: TestCaseExtra {
-            severity: "normal".to_string(),
+            severity,
             categories: Vec::new(),
-            tags: Vec::new(),
+            tags,
         },
         source: format!("{case_uid}.json"),
         status_message: r.status_details.as_ref().map(|d| d.message.clone()),
         status_trace: r.status_details.as_ref().map(|d| d.trace.clone()),
+    }
+}
+
+// ---------- Test stage / step / attachment (Allure wire schema) ----------
+
+#[derive(Serialize)]
+struct TestStage {
+    status: String,
+    steps: Vec<WireStep>,
+    attachments: Vec<WireAttachment>,
+    parameters: Vec<()>,
+    #[serde(rename = "stepsCount")]
+    steps_count: usize,
+    #[serde(rename = "hasContent")]
+    has_content: bool,
+    #[serde(rename = "attachmentStep")]
+    attachment_step: bool,
+    #[serde(rename = "shouldDisplayMessage")]
+    should_display_message: bool,
+    #[serde(rename = "attachmentsCount")]
+    attachments_count: usize,
+}
+
+#[derive(Serialize)]
+struct WireStep {
+    name: String,
+    time: Time,
+    status: String,
+    steps: Vec<WireStep>,
+    attachments: Vec<WireAttachment>,
+    parameters: Vec<()>,
+    #[serde(rename = "stepsCount")]
+    steps_count: usize,
+    #[serde(rename = "hasContent")]
+    has_content: bool,
+    #[serde(rename = "attachmentStep")]
+    attachment_step: bool,
+    #[serde(rename = "shouldDisplayMessage")]
+    should_display_message: bool,
+    #[serde(rename = "attachmentsCount")]
+    attachments_count: usize,
+}
+
+#[derive(Serialize)]
+struct WireAttachment {
+    name: String,
+    #[serde(rename = "type")]
+    kind: String,
+    size: usize,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    source: String,
+}
+
+fn build_test_stage(r: &TestResult) -> TestStage {
+    let steps: Vec<WireStep> = r.steps.iter().map(wire_step).collect();
+    let attachments: Vec<WireAttachment> = r.attachments.iter().map(wire_attachment).collect();
+    let steps_count: usize = steps.iter().map(|s| s.steps_count + 1).sum();
+    let attachments_count: usize =
+        attachments.len() + steps.iter().map(|s| s.attachments_count).sum::<usize>();
+    let has_content = !steps.is_empty() || !attachments.is_empty();
+    TestStage {
+        status: r.status.clone(),
+        steps,
+        attachments,
+        parameters: Vec::new(),
+        steps_count,
+        has_content,
+        attachment_step: false,
+        should_display_message: false,
+        attachments_count,
+    }
+}
+
+fn wire_step(s: &allure_core::TestStep) -> WireStep {
+    let steps: Vec<WireStep> = s.steps.iter().map(wire_step).collect();
+    let attachments: Vec<WireAttachment> = s.attachments.iter().map(wire_attachment).collect();
+    let steps_count: usize = steps.iter().map(|s| s.steps_count + 1).sum();
+    let attachments_count: usize =
+        attachments.len() + steps.iter().map(|s| s.attachments_count).sum::<usize>();
+    let has_content = !steps.is_empty() || !attachments.is_empty();
+    WireStep {
+        name: s.name.clone(),
+        time: Time::from(s.start, s.stop),
+        status: s.status.clone(),
+        steps,
+        attachments,
+        parameters: Vec::new(),
+        steps_count,
+        has_content,
+        attachment_step: false,
+        should_display_message: false,
+        attachments_count,
+    }
+}
+
+fn wire_attachment(a: &allure_core::Attachment) -> WireAttachment {
+    WireAttachment {
+        name: a.name.clone(),
+        kind: a.kind.clone(),
+        size: 0,
+        source: a.source.clone(),
     }
 }
 
@@ -859,5 +975,108 @@ mod tests {
         let detail = test_case_detail(&r, "abc123");
         assert_eq!(detail.status_message.as_deref(), Some("assertion failed"));
         assert_eq!(detail.status_trace.as_deref(), Some("at line 5"));
+    }
+
+    #[test]
+    fn test_case_detail_extracts_severity_from_label_with_normal_default() {
+        // Default when no severity label
+        let bare = make("t", "passed", "s", 0, 1);
+        assert_eq!(test_case_detail(&bare, "u").extra.severity, "normal");
+
+        // Explicit label wins
+        let critical = with_labels("t", "passed", vec![Label::new("severity", "critical")]);
+        assert_eq!(test_case_detail(&critical, "u").extra.severity, "critical");
+    }
+
+    #[test]
+    fn test_case_detail_extracts_all_tag_labels_into_extra_tags() {
+        let r = with_labels(
+            "t",
+            "passed",
+            vec![
+                Label::new("suite", "s"),
+                Label::new("tag", "fast"),
+                Label::new("tag", "unit"),
+                Label::new("tag", "smoke"),
+            ],
+        );
+        let detail = test_case_detail(&r, "u");
+        assert_eq!(detail.extra.tags, vec!["fast", "unit", "smoke"]);
+    }
+
+    #[test]
+    fn test_case_detail_extracts_parameter_values() {
+        use allure_core::Parameter;
+        let mut r = make("t", "passed", "s", 0, 1);
+        r.parameters = vec![
+            Parameter {
+                name: "env".to_string(),
+                value: "prod".to_string(),
+            },
+            Parameter {
+                name: "region".to_string(),
+                value: "us-east".to_string(),
+            },
+        ];
+        let detail = test_case_detail(&r, "u");
+        assert_eq!(detail.parameter_values, vec!["prod", "us-east"]);
+    }
+
+    #[test]
+    fn build_test_stage_recursively_counts_steps_and_attachments() {
+        use allure_core::{Attachment, TestStep};
+        let mut r = make("t", "passed", "s", 0, 100);
+        r.steps = vec![
+            TestStep {
+                name: "outer".to_string(),
+                status: "passed".to_string(),
+                start: 0,
+                stop: 50,
+                steps: vec![TestStep {
+                    name: "inner".to_string(),
+                    status: "passed".to_string(),
+                    start: 10,
+                    stop: 20,
+                    steps: vec![],
+                    attachments: vec![],
+                }],
+                attachments: vec![],
+            },
+            TestStep {
+                name: "sibling".to_string(),
+                status: "passed".to_string(),
+                start: 60,
+                stop: 100,
+                steps: vec![],
+                attachments: vec![],
+            },
+        ];
+        r.attachments = vec![Attachment {
+            name: "log".to_string(),
+            source: "log.txt".to_string(),
+            kind: "text/plain".to_string(),
+        }];
+
+        let stage = build_test_stage(&r);
+        // Two top-level steps, one nested inside the first = 3 total descendants.
+        assert_eq!(stage.steps_count, 3);
+        assert_eq!(stage.attachments_count, 1);
+        assert!(stage.has_content);
+
+        // Nested wire step preserves the inner name.
+        let outer = &stage.steps[0];
+        assert_eq!(outer.name, "outer");
+        assert_eq!(outer.steps_count, 1);
+        assert_eq!(outer.steps[0].name, "inner");
+        assert_eq!(outer.steps[0].steps_count, 0);
+    }
+
+    #[test]
+    fn build_test_stage_when_source_has_no_steps_marks_has_content_false() {
+        let r = make("t", "passed", "s", 0, 1);
+        let stage = build_test_stage(&r);
+        assert_eq!(stage.steps_count, 0);
+        assert_eq!(stage.attachments_count, 0);
+        assert!(!stage.has_content);
     }
 }
