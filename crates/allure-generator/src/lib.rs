@@ -38,3 +38,31 @@ fn load_results<P: AsRef<Path>>(dir: P) -> Result<Vec<TestResult>, Box<dyn std::
     }
     Ok(results)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn generate_report_writes_index_html() {
+        let results = TempDir::new().expect("tmp results");
+        let output = TempDir::new().expect("tmp output");
+
+        fs::write(
+            results.path().join("one.json"),
+            r#"{"uuid":"u1","name":"n","status":"passed","steps":[],"attachments":[],"labels":{},"parameters":{}}"#,
+        )
+        .expect("seed result");
+
+        generate_report(results.path(), output.path(), &[]).expect("generate");
+
+        let index = output.path().join("index.html");
+        assert!(index.exists(), "expected {index:?} to exist");
+        let body = fs::read_to_string(&index).expect("read index");
+        assert!(
+            body.contains("Report"),
+            "expected placeholder body, got: {body}"
+        );
+    }
+}
