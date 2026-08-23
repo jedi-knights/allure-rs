@@ -19,10 +19,11 @@ This tool is ideal for developers and QA teams who want a lightweight, dependenc
 ## ✨ Features
 
 * ⚡ Fast CLI for generating and serving reports
+* 🦀 Zero-JVM pipeline — no `allure` (Java) CLI required
 * 🔗 Compatible with `allure-results/` directories
+* 🔌 Built-in `allure-adapt` bridge for `cargo test` and `go test` output
 * 🏗 Serve static reports via embedded HTTP server (powered by `axum`)
 * 🔹 Plugin architecture for extensibility
-* ⚙ Clean modular crate-based architecture
 * 📊 Ready for CI/CD integration
 
 ---
@@ -87,37 +88,65 @@ Open `http://localhost:8080` in your browser.
 
 ---
 
-## 📂 Project Structure
+## 🏗 Architecture
+
+A workspace of narrowly-scoped crates that share one data model. Nothing outside the standard Rust toolchain is required to build, run, or produce reports — no JVM, no Python, no bundled webapp.
 
 ```text
 allure-rs/
 ├── crates/
-│   ├── allure-core/        # Core data models and plugin traits
-│   ├── allure-generator/   # Report generation logic
-│   ├── allure-server/      # HTTP server for report serving
-│   └── allure-cli/         # CLI interface
+│   ├── allure-core/       # TestResult, Label, Plugin — the wire schema every crate shares
+│   ├── allure-adapt/      # `allure-adapt` binary: nextest & `go test` JSON → allure-results/
+│   ├── allure-generator/  # allure-results/ → self-contained index.html
+│   ├── allure-server/     # axum static-file server for the generated report
+│   └── allure-cli/        # `allure-rs` binary — `generate` + `serve` subcommands
 └── plugins/
-    ├── allure-plugin-api/      # Plugin interfaces
-    └── allure-plugin-example/  # Example plugin
+    └── allure-plugin-api/ # Plugin implementations (ExamplePlugin lives here)
 ```
+
+Dependency direction is strictly inward: `cli → {generator, server, core}`, `generator → core`, `adapt → core`, `plugin-api → core`. A rename in `allure_core::TestResult` breaks compilation everywhere it's used — the model cannot silently drift between producer and consumer.
+
+### End-to-end pipeline
+
+```text
+  test runner              allure-adapt              allure-rs generate         allure-rs serve
+──────────────────  ───▶  ──────────────────  ───▶  ──────────────────  ───▶  ──────────────────
+  cargo nextest            converts runner            walks results/,           axum + ServeDir
+  go test                  JSON stream to             renders one static        over the
+  pytest, jest, ...        allure-results/*.json      index.html                allure-report/
+```
+
+For `cargo test` and `go test`, `allure-adapt` is the bridge. For pytest, Jest, JUnit 5, etc., use the [first-party Allure adapter for that runner](#2-produce-a-results-directory) — the downstream `allure-rs generate` step is unchanged.
 
 ---
 
 ## 📁 Plugin Architecture
 
-Plugins can hook into the report generation process to:
-
-* Enrich test results
-* Filter or transform input data
-* Integrate with external systems
-
-Example trait:
+Plugins hook into the report generation process to enrich, filter, or transform results before they hit HTML. They implement one trait:
 
 ```rust
-pub trait Plugin {
+pub trait Plugin: Send + Sync {
     fn process(&self, results: &mut Vec<TestResult>);
 }
 ```
+
+Minimum working example (adds a tag label to every result):
+
+```rust
+use allure_core::{Label, Plugin, TestResult};
+
+pub struct TaggerPlugin;
+
+impl Plugin for TaggerPlugin {
+    fn process(&self, results: &mut Vec<TestResult>) {
+        for result in results {
+            result.labels.push(Label::new("tag", "smoke"));
+        }
+    }
+}
+```
+
+Labels are an ordered list of `{name, value}` pairs, not a map — duplicate names are permitted (e.g., multiple `tag` labels per test).
 
 ---
 
