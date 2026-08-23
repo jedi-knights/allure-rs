@@ -40,13 +40,13 @@ jobs:
         env:
           NEXTEST_EXPERIMENTAL_LIBTEST_JSON: "1"
 
-      # Placeholder shim: emits one hardcoded Allure result so the pipeline runs
-      # end-to-end. Replace with a real cargo -> Allure JSON converter once the
-      # generator is fleshed out.
-      - name: Convert cargo JSON to allure-results
+      - name: Build allure-adapt
+        run: cargo build --release -p allure-adapt
+
+      - name: Convert nextest JSON to allure-results
         run: |
           mkdir -p allure-results
-          python3 scripts/cargo_to_allure.py \
+          ./target/release/allure-adapt cargo \
             target/test-json/results.jsonl allure-results/
 
       - name: Set up JRE (required by Allure CLI)
