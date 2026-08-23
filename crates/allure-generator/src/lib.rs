@@ -152,14 +152,18 @@ fn write_widgets(results: &[TestResult], output: &Path) -> std::io::Result<()> {
     fs::create_dir_all(&widgets)?;
     write_json(&widgets.join("summary.json"), &summary_widget(results))?;
     write_json(&widgets.join("suites.json"), &suites_widget(results))?;
+    write_json(&widgets.join("behaviors.json"), &behaviors_widget(results))?;
+    write_json(&widgets.join("packages.json"), &packages_widget(results))?;
+    write_json(
+        &widgets.join("categories.json"),
+        &categories_widget(results),
+    )?;
     write_json(
         &widgets.join("status-chart.json"),
         &per_test_widget(results),
     )?;
     write_json(&widgets.join("severity.json"), &per_test_widget(results))?;
     write_json(&widgets.join("duration.json"), &per_test_widget(results))?;
-    write_json(&widgets.join("behaviors.json"), &empty_grouped())?;
-    write_json(&widgets.join("categories.json"), &empty_grouped())?;
     write_json(&widgets.join("environment.json"), &Vec::<()>::new())?;
     write_json(&widgets.join("executors.json"), &Vec::<()>::new())?;
     write_json(&widgets.join("launch.json"), &Vec::<()>::new())?;
@@ -207,29 +211,65 @@ struct GroupItem {
     statistic: Statistic,
 }
 
-fn empty_grouped() -> GroupedWidget {
-    GroupedWidget {
-        total: 0,
-        items: Vec::new(),
-    }
-}
-
-fn suites_widget(results: &[TestResult]) -> GroupedWidget {
+/// Grouped-widget builder used by suites/behaviors/packages/categories.
+/// `key` picks the group name from a result (returning None to skip the
+/// test entirely); `uid_prefix` scopes generated UIDs so the same group
+/// name in two different widgets doesn't collide.
+fn grouped_widget<F>(results: &[TestResult], uid_prefix: &str, mut key: F) -> GroupedWidget
+where
+    F: FnMut(&TestResult) -> Option<String>,
+{
     let mut groups: BTreeMap<String, Vec<&TestResult>> = BTreeMap::new();
     for r in results {
-        let suite = r.label("suite").unwrap_or("unnamed").to_string();
-        groups.entry(suite).or_default().push(r);
+        if let Some(name) = key(r) {
+            groups.entry(name).or_default().push(r);
+        }
     }
     GroupedWidget {
         total: groups.len(),
         items: groups
             .into_iter()
             .map(|(name, tests)| GroupItem {
-                uid: uid(&format!("suite:{name}")),
+                uid: uid(&format!("{uid_prefix}:{name}")),
                 statistic: statistic_of_refs(&tests),
                 name,
             })
             .collect(),
+    }
+}
+
+fn suites_widget(results: &[TestResult]) -> GroupedWidget {
+    grouped_widget(results, "suite", |r| {
+        Some(r.label("suite").unwrap_or("unnamed").to_string())
+    })
+}
+
+fn behaviors_widget(results: &[TestResult]) -> GroupedWidget {
+    // Only tests carrying a `feature` label appear in the Behaviors view.
+    grouped_widget(results, "feature", |r| {
+        r.label("feature").map(str::to_string)
+    })
+}
+
+fn packages_widget(results: &[TestResult]) -> GroupedWidget {
+    grouped_widget(results, "package", |r| {
+        Some(r.label("package").unwrap_or("unnamed").to_string())
+    })
+}
+
+fn categories_widget(results: &[TestResult]) -> GroupedWidget {
+    grouped_widget(results, "category", |r| {
+        default_category(&r.status).map(str::to_string)
+    })
+}
+
+/// Default Allure categorization: failed → product defect, broken →
+/// test defect. Everything else is uncategorized.
+fn default_category(status: &str) -> Option<&'static str> {
+    match status {
+        "failed" => Some("Product defects"),
+        "broken" => Some("Test defects"),
+        _ => None,
     }
 }
 
@@ -269,10 +309,10 @@ fn write_data_trees(results: &[TestResult], output: &Path) -> std::io::Result<()
     let data = output.join("data");
     fs::create_dir_all(&data)?;
     write_json(&data.join("suites.json"), &suites_tree(results))?;
-    write_json(&data.join("behaviors.json"), &empty_tree("behaviors"))?;
-    write_json(&data.join("packages.json"), &empty_tree("packages"))?;
-    write_json(&data.join("timeline.json"), &empty_tree("timeline"))?;
-    write_json(&data.join("categories.json"), &empty_tree("categories"))?;
+    write_json(&data.join("behaviors.json"), &behaviors_tree(results))?;
+    write_json(&data.join("packages.json"), &packages_tree(results))?;
+    write_json(&data.join("timeline.json"), &timeline_tree(results))?;
+    write_json(&data.join("categories.json"), &categories_tree(results))?;
     Ok(())
 }
 
@@ -314,54 +354,152 @@ enum TreeNode {
     },
 }
 
-fn empty_tree(name: &str) -> Tree {
-    Tree {
-        uid: uid(&format!("tree:{name}")),
-        name: name.to_string(),
-        children: Vec::new(),
+fn make_leaf(t: &TestResult, parent_uid: &str) -> TreeNode {
+    TreeNode::Leaf {
+        name: t.name.clone(),
+        uid: uid(&t.full_name),
+        parent_uid: parent_uid.to_string(),
+        status: t.status.clone(),
+        time: Time::from(t.start, t.stop),
+        flaky: false,
+        new_failed: false,
+        new_passed: false,
+        new_broken: false,
+        retries_count: 0,
+        retries_status_change: false,
+        parameters: Vec::new(),
+        tags: Vec::new(),
     }
 }
 
-fn suites_tree(results: &[TestResult]) -> Tree {
-    let root_uid = uid("tree:suites");
+/// Build a flat one-level tree: root -> Group per key -> Leaf per test.
+/// `key` returns None to skip a test entirely.
+fn flat_tree<F>(tree_name: &str, uid_prefix: &str, results: &[TestResult], mut key: F) -> Tree
+where
+    F: FnMut(&TestResult) -> Option<String>,
+{
     let mut groups: BTreeMap<String, Vec<&TestResult>> = BTreeMap::new();
     for r in results {
-        let suite = r.label("suite").unwrap_or("unnamed").to_string();
-        groups.entry(suite).or_default().push(r);
+        if let Some(name) = key(r) {
+            groups.entry(name).or_default().push(r);
+        }
     }
     let children = groups
         .into_iter()
-        .map(|(suite, tests)| {
-            let group_uid = uid(&format!("suite:{suite}"));
-            let leaf_children = tests
-                .iter()
-                .map(|t| TreeNode::Leaf {
-                    name: t.name.clone(),
-                    uid: uid(&t.full_name),
-                    parent_uid: group_uid.clone(),
-                    status: t.status.clone(),
-                    time: Time::from(t.start, t.stop),
-                    flaky: false,
-                    new_failed: false,
-                    new_passed: false,
-                    new_broken: false,
-                    retries_count: 0,
-                    retries_status_change: false,
-                    parameters: Vec::new(),
-                    tags: Vec::new(),
-                })
-                .collect();
+        .map(|(name, tests)| {
+            let group_uid = uid(&format!("{uid_prefix}:{name}"));
+            let leaves = tests.iter().map(|t| make_leaf(t, &group_uid)).collect();
             TreeNode::Group {
-                name: suite,
+                name,
                 uid: group_uid,
-                children: leaf_children,
+                children: leaves,
             }
         })
         .collect();
     Tree {
-        uid: root_uid,
-        name: "suites".to_string(),
+        uid: uid(&format!("tree:{tree_name}")),
+        name: tree_name.to_string(),
         children,
+    }
+}
+
+fn suites_tree(results: &[TestResult]) -> Tree {
+    flat_tree("suites", "suite", results, |r| {
+        Some(r.label("suite").unwrap_or("unnamed").to_string())
+    })
+}
+
+fn packages_tree(results: &[TestResult]) -> Tree {
+    flat_tree("packages", "package", results, |r| {
+        Some(r.label("package").unwrap_or("unnamed").to_string())
+    })
+}
+
+fn categories_tree(results: &[TestResult]) -> Tree {
+    flat_tree("categories", "category", results, |r| {
+        default_category(&r.status).map(str::to_string)
+    })
+}
+
+/// Behaviors: feature → (optional story) → test. Tests without a
+/// `feature` label are omitted (matches Java Allure's behavior).
+fn behaviors_tree(results: &[TestResult]) -> Tree {
+    let mut features: BTreeMap<String, BTreeMap<Option<String>, Vec<&TestResult>>> =
+        BTreeMap::new();
+    for r in results {
+        let Some(feature) = r.label("feature") else {
+            continue;
+        };
+        let story = r.label("story").map(str::to_string);
+        features
+            .entry(feature.to_string())
+            .or_default()
+            .entry(story)
+            .or_default()
+            .push(r);
+    }
+
+    let children = features
+        .into_iter()
+        .map(|(feature, stories)| {
+            let feature_uid = uid(&format!("feature:{feature}"));
+            let mut feature_children: Vec<TreeNode> = Vec::new();
+            for (story, tests) in stories {
+                match story {
+                    Some(story_name) => {
+                        let story_uid = uid(&format!("feature:{feature}/story:{story_name}"));
+                        let leaves = tests.iter().map(|t| make_leaf(t, &story_uid)).collect();
+                        feature_children.push(TreeNode::Group {
+                            name: story_name,
+                            uid: story_uid,
+                            children: leaves,
+                        });
+                    }
+                    None => {
+                        for t in &tests {
+                            feature_children.push(make_leaf(t, &feature_uid));
+                        }
+                    }
+                }
+            }
+            TreeNode::Group {
+                name: feature,
+                uid: feature_uid,
+                children: feature_children,
+            }
+        })
+        .collect();
+
+    Tree {
+        uid: uid("tree:behaviors"),
+        name: "behaviors".to_string(),
+        children,
+    }
+}
+
+/// Timeline: single Default host → single Default thread → tests
+/// ordered by start time. Host/thread bucketing requires labels we do
+/// not collect today; this is the shape Allure's UI expects.
+fn timeline_tree(results: &[TestResult]) -> Tree {
+    let host_uid = uid("host:Default");
+    let thread_uid = uid("host:Default/thread:Default");
+    let mut ordered: Vec<&TestResult> = results.iter().collect();
+    ordered.sort_by_key(|r| r.start);
+    let thread_leaves: Vec<TreeNode> = ordered.iter().map(|t| make_leaf(t, &thread_uid)).collect();
+    let thread_group = TreeNode::Group {
+        name: "Default".to_string(),
+        uid: thread_uid,
+        children: thread_leaves,
+    };
+    let host_group = TreeNode::Group {
+        name: "Default".to_string(),
+        uid: host_uid,
+        children: vec![thread_group],
+    };
+    Tree {
+        uid: uid("tree:timeline"),
+        name: "timeline".to_string(),
+        children: vec![host_group],
     }
 }
 
@@ -528,6 +666,142 @@ mod tests {
         assert_eq!(tree.children.len(), 2);
     }
 
+    fn with_labels(name: &str, status: &str, labels: Vec<Label>) -> TestResult {
+        TestResult {
+            uuid: format!("uuid-{name}"),
+            name: name.to_string(),
+            full_name: format!("full::{name}"),
+            status: status.to_string(),
+            stage: "finished".to_string(),
+            start: 0,
+            stop: 10,
+            labels,
+            steps: vec![],
+            attachments: vec![],
+            parameters: vec![],
+            status_details: None,
+        }
+    }
+
+    #[test]
+    fn behaviors_widget_only_counts_tests_with_a_feature_label() {
+        let results = vec![
+            with_labels("a", "passed", vec![Label::new("feature", "F1")]),
+            with_labels("b", "passed", vec![Label::new("feature", "F2")]),
+            with_labels("c", "passed", vec![Label::new("suite", "S")]), // no feature
+        ];
+        let w = behaviors_widget(&results);
+        assert_eq!(w.total, 2);
+        let names: Vec<&str> = w.items.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(names, vec!["F1", "F2"]);
+    }
+
+    #[test]
+    fn behaviors_tree_nests_story_under_feature_when_present() {
+        let results = vec![
+            with_labels(
+                "a",
+                "passed",
+                vec![
+                    Label::new("feature", "checkout"),
+                    Label::new("story", "cart"),
+                ],
+            ),
+            with_labels(
+                "b",
+                "passed",
+                vec![
+                    Label::new("feature", "checkout"),
+                    Label::new("story", "cart"),
+                ],
+            ),
+            with_labels("c", "passed", vec![Label::new("feature", "checkout")]),
+        ];
+        let tree = behaviors_tree(&results);
+        assert_eq!(tree.children.len(), 1);
+        let TreeNode::Group { name, children, .. } = &tree.children[0] else {
+            panic!("expected Group under root");
+        };
+        assert_eq!(name, "checkout");
+        let (groups, leaves): (Vec<_>, Vec<_>) = children
+            .iter()
+            .partition(|n| matches!(n, TreeNode::Group { .. }));
+        assert_eq!(groups.len(), 1); // "cart" story group
+        assert_eq!(leaves.len(), 1); // direct leaf for "c"
+    }
+
+    #[test]
+    fn packages_widget_groups_by_package_label_with_unnamed_fallback() {
+        let results = vec![
+            with_labels("a", "passed", vec![Label::new("package", "crate_a")]),
+            with_labels("b", "passed", vec![Label::new("package", "crate_a")]),
+            with_labels("c", "passed", vec![Label::new("package", "crate_b")]),
+            with_labels("d", "passed", vec![]), // no package label -> unnamed
+        ];
+        let w = packages_widget(&results);
+        assert_eq!(w.total, 3);
+        let counts: BTreeMap<&str, usize> = w
+            .items
+            .iter()
+            .map(|i| (i.name.as_str(), i.statistic.total))
+            .collect();
+        assert_eq!(counts["crate_a"], 2);
+        assert_eq!(counts["crate_b"], 1);
+        assert_eq!(counts["unnamed"], 1);
+    }
+
+    #[test]
+    fn categories_widget_bins_failed_as_product_broken_as_test_defect() {
+        let results = vec![
+            make("a", "passed", "s", 0, 1),
+            make("b", "failed", "s", 0, 1),
+            make("c", "failed", "s", 0, 1),
+            make("d", "broken", "s", 0, 1),
+        ];
+        let w = categories_widget(&results);
+        let counts: BTreeMap<&str, usize> = w
+            .items
+            .iter()
+            .map(|i| (i.name.as_str(), i.statistic.total))
+            .collect();
+        assert_eq!(counts.get("Product defects").copied(), Some(2));
+        assert_eq!(counts.get("Test defects").copied(), Some(1));
+        assert!(!counts.contains_key("passed")); // passed tests are not categorized
+    }
+
+    #[test]
+    fn timeline_tree_orders_leaves_by_start_time_under_default_host_thread() {
+        let results = vec![
+            make("late", "passed", "s", 500, 600),
+            make("early", "passed", "s", 100, 200),
+            make("middle", "passed", "s", 300, 400),
+        ];
+        let tree = timeline_tree(&results);
+        assert_eq!(tree.children.len(), 1);
+        let host = &tree.children[0];
+        let TreeNode::Group {
+            children: hosts, ..
+        } = host
+        else {
+            panic!("expected host Group");
+        };
+        assert_eq!(hosts.len(), 1);
+        let TreeNode::Group {
+            children: leaves, ..
+        } = &hosts[0]
+        else {
+            panic!("expected thread Group");
+        };
+        let ordered_names: Vec<&str> = leaves
+            .iter()
+            .map(|n| match n {
+                TreeNode::Leaf { name, .. } => name.as_str(),
+                _ => panic!("expected Leaf"),
+            })
+            .collect();
+        assert_eq!(ordered_names, vec!["early", "middle", "late"]);
+    }
+
     #[test]
     fn generate_report_emits_all_required_files() {
         let results_dir = TempDir::new().expect("tmp results");
@@ -551,6 +825,7 @@ mod tests {
             "suites.json",
             "status-chart.json",
             "behaviors.json",
+            "packages.json",
             "categories.json",
             "environment.json",
         ] {
