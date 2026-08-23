@@ -1,6 +1,6 @@
 //! Write `TestResult`s to `<uuid>-result.json` files.
 
-use crate::model::{Label, TestResult};
+use allure_core::{Label, TestResult};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -31,18 +31,21 @@ pub fn write_empty_marker(
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0);
     let message = format!("The test run produced no {framework} events.");
-    let marker = TestResult::new(
-        "no_tests_reported",
-        "no_tests_reported",
-        "skipped",
-        now_ms,
-        now_ms,
-        vec![
+    let marker = TestResult {
+        uuid: uuid::Uuid::new_v4().to_string(),
+        name: "no_tests_reported".to_string(),
+        full_name: "no_tests_reported".to_string(),
+        status: "skipped".to_string(),
+        stage: "finished".to_string(),
+        start: now_ms,
+        stop: now_ms,
+        labels: vec![
             Label::new("suite", "meta"),
             Label::new("framework", framework),
             Label::new("language", language),
         ],
-    )
+        ..Default::default()
+    }
     .with_status_details(message, String::new());
     let path = output_dir.join(format!("{}-result.json", marker.uuid));
     let json = serde_json::to_string_pretty(&marker).expect("serialize marker");
@@ -55,13 +58,23 @@ mod tests {
     use super::*;
     use tempfile::TempDir;
 
+    fn make(name: &str, status: &str) -> TestResult {
+        TestResult {
+            uuid: uuid::Uuid::new_v4().to_string(),
+            name: name.to_string(),
+            full_name: name.to_string(),
+            status: status.to_string(),
+            stage: "finished".to_string(),
+            start: 0,
+            stop: 1,
+            ..Default::default()
+        }
+    }
+
     #[test]
     fn write_all_creates_one_file_per_result() {
         let dir = TempDir::new().expect("tmp");
-        let results = vec![
-            TestResult::new("a", "a", "passed", 0, 1, vec![]),
-            TestResult::new("b", "b", "failed", 0, 1, vec![]),
-        ];
+        let results = vec![make("a", "passed"), make("b", "failed")];
         assert_eq!(write_all(&results, dir.path()).expect("write"), 2);
         let files: Vec<_> = std::fs::read_dir(dir.path())
             .expect("read")

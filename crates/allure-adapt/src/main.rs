@@ -48,7 +48,7 @@ fn run(
     output: &std::path::Path,
     framework: &str,
     language: &str,
-    parse: fn(&str, u64) -> Vec<allure_adapt::model::TestResult>,
+    parse: fn(&str, u64) -> Vec<allure_core::TestResult>,
 ) -> ExitCode {
     let jsonl = match std::fs::read_to_string(input) {
         Ok(s) => s,

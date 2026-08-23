@@ -1,6 +1,6 @@
 //! Parse nextest `libtest-json` output into `TestResult`s.
 
-use crate::model::{Label, TestResult};
+use allure_core::{Label, TestResult};
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
@@ -75,14 +75,17 @@ fn to_result(event: RawEvent, start_ms: u64) -> Option<TestResult> {
         labels.push(Label::new("package", binary));
     }
 
-    let mut result = TestResult::new(
-        short_name,
-        test_path,
-        status,
-        start_ms,
-        start_ms + exec_ms,
+    let mut result = TestResult {
+        uuid: uuid::Uuid::new_v4().to_string(),
+        name: short_name.to_string(),
+        full_name: test_path.to_string(),
+        status: status.to_string(),
+        stage: "finished".to_string(),
+        start: start_ms,
+        stop: start_ms + exec_ms,
         labels,
-    );
+        ..Default::default()
+    };
 
     if status == "failed" {
         let stdout = event.stdout.unwrap_or_default();

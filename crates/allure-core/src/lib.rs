@@ -29,7 +29,7 @@ pub struct StatusDetails {
     pub trace: String,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct TestResult {
     pub uuid: String,
     pub name: String,
@@ -65,6 +65,19 @@ impl TestResult {
             .iter()
             .find(|l| l.name == name)
             .map(|l| l.value.as_str())
+    }
+
+    /// Attach status details (used on failed/broken results). Chainable.
+    pub fn with_status_details(
+        mut self,
+        message: impl Into<String>,
+        trace: impl Into<String>,
+    ) -> Self {
+        self.status_details = Some(StatusDetails {
+            message: message.into(),
+            trace: trace.into(),
+        });
+        self
     }
 }
 

@@ -4,7 +4,7 @@
 //! Package-level events (empty `Test` field) are ignored — only
 //! per-test events contribute to results.
 
-use crate::model::{Label, TestResult};
+use allure_core::{Label, TestResult};
 use serde::Deserialize;
 use std::collections::HashMap;
 
@@ -69,19 +69,22 @@ pub fn parse(jsonl: &str, base_ms: u64) -> Vec<TestResult> {
                 };
                 let elapsed_ms = (event.elapsed.unwrap_or(0.0) * 1000.0) as u64;
                 let short_name = test.rsplit_once('/').map(|(_, n)| n).unwrap_or(&test);
-                let mut result = TestResult::new(
-                    short_name,
-                    &test,
-                    status,
-                    cursor_ms,
-                    cursor_ms + elapsed_ms,
-                    vec![
+                let mut result = TestResult {
+                    uuid: uuid::Uuid::new_v4().to_string(),
+                    name: short_name.to_string(),
+                    full_name: test.clone(),
+                    status: status.to_string(),
+                    stage: "finished".to_string(),
+                    start: cursor_ms,
+                    stop: cursor_ms + elapsed_ms,
+                    labels: vec![
                         Label::new("suite", &package),
                         Label::new("package", &package),
                         Label::new("framework", "go-test"),
                         Label::new("language", "go"),
                     ],
-                );
+                    ..Default::default()
+                };
                 if status == "failed" {
                     let message = entry
                         .output

@@ -35,10 +35,10 @@ Cargo workspace with `resolver = "2"`; members declared in root `Cargo.toml`. Al
 - `crates/allure-generator` — reads `allure-results/*.json` and renders a self-contained HTML report to `output/index.html` (static markup, inline CSS, no JS). Consumes `Plugin` implementations.
 - `crates/allure-server` — axum-based static file server (`ServeDir` under `Router::nest_service`).
 - `crates/allure-cli` — the `allure-rs` binary. Wires clap subcommands to the generator and server.
-- `crates/allure-adapt` — the `allure-adapt` binary. Converts nextest `libtest-json` and `go test -json` streams into `<uuid>-result.json` files matching the Allure schema. Still defines its own output structs in `src/model.rs`; migrating to `allure_core::TestResult` is a straightforward follow-up now that the core schema aligns with the wire format.
+- `crates/allure-adapt` — the `allure-adapt` binary. Converts nextest `libtest-json` and `go test -json` streams into `<uuid>-result.json` files matching the Allure schema. Consumes `allure_core::TestResult` directly — no duplicate model.
 - `plugins/allure-plugin-api` — plugin implementations (currently `ExamplePlugin`). Despite the name, this is where plugin code lives, not just interfaces.
 
-Dependency direction is strictly inward: `cli → {generator, server, core}`, `generator → core`, `plugin-api → core`. `allure-adapt` is a leaf crate on the write path — nothing depends on it. Do not add edges that reverse this.
+Dependency direction is strictly inward: `cli → {generator, server, core}`, `generator → core`, `plugin-api → core`, `adapt → core`. `allure-adapt` is a leaf crate on the write path — nothing depends on it. Do not add edges that reverse this.
 
 ## Non-obvious constraints
 

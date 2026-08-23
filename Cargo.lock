@@ -6,6 +6,7 @@ version = 4
 name = "allure-adapt"
 version = "0.1.0"
 dependencies = [
+ "allure-core",
  "clap",
  "serde",
  "serde_json",
