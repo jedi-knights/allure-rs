@@ -3,6 +3,9 @@
 > **Rust-powered test result visualizer and static web server for Allure-style reports.**
 > Generate, process, and serve test results from `allure-results/` using a fast, modular, and extensible CLI—built for automation, CI pipelines, and local dev workflows.
 
+![CI](https://github.com/jedi-knights/allure-rs/actions/workflows/ci.yaml/badge.svg)
+[![Test Report](https://github.com/jedi-knights/allure-rs/actions/workflows/report.yaml/badge.svg)](https://jedi-knights.github.io/allure-rs/)
+
 ---
 
 ## 🦀 Overview
