@@ -298,9 +298,16 @@ fn per_test_widget(results: &[TestResult]) -> Vec<PerTestEntry> {
             name: r.name.clone(),
             time: Time::from(r.start, r.stop),
             status: r.status.clone(),
-            severity: "normal".to_string(),
+            severity: severity_of(r),
         })
         .collect()
+}
+
+/// Extract the Allure severity label for a test, defaulting to
+/// `"normal"` when absent. Shared by the per-test chart widgets
+/// (status-chart / severity / duration) and the per-test detail file.
+fn severity_of(r: &TestResult) -> String {
+    r.label("severity").unwrap_or("normal").to_string()
 }
 
 // ---------- Data trees (data/*.json) ----------
@@ -564,7 +571,7 @@ struct TestCaseExtra {
 }
 
 fn test_case_detail<'a>(r: &'a TestResult, case_uid: &str) -> TestCaseDetail<'a> {
-    let severity = r.label("severity").unwrap_or("normal").to_string();
+    let severity = severity_of(r);
     let tags: Vec<String> = r
         .labels
         .iter()
@@ -986,6 +993,23 @@ mod tests {
         // Explicit label wins
         let critical = with_labels("t", "passed", vec![Label::new("severity", "critical")]);
         assert_eq!(test_case_detail(&critical, "u").extra.severity, "critical");
+    }
+
+    #[test]
+    fn per_test_widget_extracts_severity_from_label_with_normal_default() {
+        let results = vec![
+            with_labels("bare", "passed", vec![]),
+            with_labels(
+                "labeled",
+                "passed",
+                vec![Label::new("severity", "critical")],
+            ),
+        ];
+        let entries = per_test_widget(&results);
+        let by_name: BTreeMap<&str, &PerTestEntry> =
+            entries.iter().map(|e| (e.name.as_str(), e)).collect();
+        assert_eq!(by_name["bare"].severity, "normal");
+        assert_eq!(by_name["labeled"].severity, "critical");
     }
 
     #[test]
